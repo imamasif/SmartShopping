@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartShopping — Multi-Retailer Arbitrage &amp; Automated Amazon Fulfillment Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <h1>SmartShopping <span class="badge-amz">AMZ CA</span></h1>
+          <p>Arbitrage &amp; Fulfillment OS</p>
+        </div>
+      </div>
+
+      <div class="sidebar-action-box">
+        <button id="btnMorningScan" class="btn btn-primary btn-block">
+          🔄 Run Morning Price Scan
+        </button>
+        <p id="lastScanText" class="sidebar-scan-meta">Checking last scan...</p>
+      </div>
+
+      <div class="sidebar-section-title">Product Categories</div>
+      <div id="categoryList" class="category-list">
+        <button class="cat-item active" data-category="ALL">
+          <span>All Categories</span>
+          <span class="cat-count" id="catCountAll">0</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section-title" style="margin-top:16px;">Tracked Canadian Stores</div>
+      <div id="retailerChips" class="retailer-chips"></div>
+
+      <div class="sidebar-footer">
+        <div class="disclaimer-box">
+          <strong>Zero-Inventory Guardrails</strong>
+          <p>No stock is pre-bought. Customer payments stay authorized until the cheapest verified supplier PO succeeds—with automatic failover &amp; margin protection.</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="store-header">
+          <div class="store-title-row">
+            <span class="accent-dot"></span>
+            <h2 id="storeNameHeading">SmartShopping Canada Store</h2>
+            <span id="marketplacePill" class="pill pill-subtle">Amazon.ca</span>
+            <span id="modePill" class="pill pill-demo">MOCK SANDBOX</span>
+          </div>
+          <p class="store-desc">Compare competitor prices every morning, decide your Amazon listing price, and automate cheapest-supplier fulfillment with full end-to-end tracing.</p>
+        </div>
+
+        <div class="topbar-right">
+          <div class="theme-switcher" role="group" aria-label="Color Theme">
+            <button class="theme-btn" data-theme-choice="white" title="Clean White Light Theme">☀️ White</button>
+            <button class="theme-btn active" data-theme-choice="night" title="Midnight Blue Night Mode">🌙 Night</button>
+            <button class="theme-btn" data-theme-choice="black" title="Pure OLED Black Theme">⚫ Black</button>
+          </div>
+
+          <div class="header-stats">
+            <div class="mini-stat">
+              <span class="mini-stat-label">Net Profit (Your Cut)</span>
+              <span id="hdrNetProfit" class="mini-stat-val text-emerald mono">$0.00</span>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-stat-label">Avg Margin</span>
+              <span id="hdrAvgMargin" class="mini-stat-val mono">0.0%</span>
+            </div>
+            <div class="mini-stat">
+              <span class="mini-stat-label">Active Listings</span>
+              <span id="hdrActiveListings" class="mini-stat-val mono">0</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="sourcing">🌅 Morning Sourcing &amp; Pricing</button>
+        <button class="tab-btn" data-tab="store">📦 My Amazon Store</button>
+        <button class="tab-btn" data-tab="checkout">🛒 Order Simulator</button>
+        <button class="tab-btn" data-tab="orders">🚚 Orders &amp; Trace</button>
+        <button class="tab-btn" data-tab="analytics">📊 Earnings &amp; Performance</button>
+        <button class="tab-btn" data-tab="settings">⚙️ Integrations &amp; Guardrails</button>
+      </nav>
+
+      <!-- Toast -->
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- ==================== TAB 1: MORNING SOURCING & PRICING ==================== -->
+      <section id="tab-sourcing" class="tab-panel active">
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <input type="text" id="sourcingSearch" class="search-input" placeholder="Search Pampers, DEWALT, Tide, Lavazza, SKU..." />
+            <label class="checkbox-inline">
+              <input type="checkbox" id="filterMorningOnly" />
+              <span>Morning Picks Only (★)</span>
+            </label>
+          </div>
+          <div class="toolbar-right">
+            <button id="btnOpenAddProduct" class="btn btn-secondary btn-sm">+ Add New Product</button>
+          </div>
+        </div>
+
+        <div class="sourcing-grid">
+          <!-- Left: Catalog List -->
+          <div class="card catalog-card">
+            <div class="card-head">
+              <div>
+                <h3>Competitor Catalog (<span id="catalogCount">0</span>)</h3>
+                <p class="muted">Click any item to inspect all retailer prices &amp; set your Amazon price.</p>
+              </div>
+            </div>
+            <div id="productList" class="product-list"></div>
+          </div>
+
+          <!-- Right: Product Comparison & Pricing Advisor -->
+          <div class="inspector-col">
+            <div id="productInspectorEmpty" class="card empty-state hidden">
+              <p>Select a product on the left to compare retailers and decide your Amazon listing price.</p>
+            </div>
+
+            <div id="productInspector" class="inspector-stack">
+              <!-- Selected Product Header & KPI Strip -->
+              <div class="card">
+                <div class="inspector-head">
+                  <div>
+                    <div class="inspector-badges">
+                      <span id="inspSku" class="pill pill-subtle mono">—</span>
+                      <span id="inspCategory" class="pill pill-subtle">—</span>
+                      <span id="inspListedBadge" class="pill pill-demo">NOT LISTED</span>
+                    </div>
+                    <h3 id="inspName" style="margin-top:6px;">Select a product</h3>
+                    <p id="inspDesc" class="muted" style="margin-top:2px;"></p>
+                  </div>
+                  <button id="btnToggleMorningPick" class="btn btn-ghost btn-sm" title="Include in Morning Sourcing List">★ Morning Pick</button>
+                </div>
+
+                <div class="kpi-mini-grid">
+                  <div class="kpi-mini">
+                    <span class="kpi-mini-label">Cheapest Supplier (Min)</span>
+                    <strong id="inspMinPrice" class="mono text-emerald">$0.00</strong>
+                    <span id="inspCheapestStore" class="muted-xs">—</span>
+                  </div>
+                  <div class="kpi-mini">
+                    <span class="kpi-mini-label">Highest Competitor (Max)</span>
+                    <strong id="inspMaxPrice" class="mono">$0.00</strong>
+                    <span id="inspHighestStore" class="muted-xs">—</span>
+                  </div>
+                  <div class="kpi-mini">
+                    <span class="kpi-mini-label">Market Price Spread</span>
+                    <strong id="inspSpread" class="mono text-amber">$0.00</strong>
+                    <span id="inspSpreadPct" class="muted-xs">0.0% gap</span>
+                  </div>
+                  <div class="kpi-mini">
+                    <span class="kpi-mini-label">Opportunity Score</span>
+                    <strong id="inspOppScore" class="mono text-primary">0 / 100</strong>
+                    <span id="inspSuppliersCount" class="muted-xs">0 in stock</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Competitor Quotes Table + Chart -->
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Competitor Price Comparison</h3>
+                    <p class="muted">Sorted by lowest landed cost (unit price + shipping).</p>
+                  </div>
+                  <button id="btnToggleAddQuote" class="btn btn-ghost btn-sm">+ Update / Add Store Quote</button>
+                </div>
+
+                <!-- Inline Add/Update Quote Form -->
+                <form id="addQuoteForm" class="inline-form hidden">
+                  <select id="quoteRetailer" required></select>
+                  <input type="number" id="quoteUnitPrice" step="0.01" min="0.50" placeholder="Unit Price ($)" required />
+                  <input type="number" id="quoteShipping" step="0.01" min="0" value="0.00" placeholder="Shipping ($)" required />
+                  <input type="number" id="quoteDays" min="1" max="14" value="2" placeholder="Days" required />
+                  <label class="checkbox-inline"><input type="checkbox" id="quoteInStock" checked /> In Stock</label>
+                  <button type="submit" class="btn btn-primary btn-sm">Save Quote</button>
+                </form>
+
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Retailer</th>
+                        <th>Unit Price</th>
+                        <th>Shipping</th>
+                        <th>Landed Cost</th>
+                        <th>vs. Cheapest</th>
+                        <th>Delivery</th>
+                        <th>Stock</th>
+                      </tr>
+                    </thead>
+                    <tbody id="quotesTableBody"></tbody>
+                  </table>
+                </div>
+
+                <div class="chart-box-sm">
+                  <canvas id="competitorChart"></canvas>
+                </div>
+              </div>
+
+              <!-- Smart Pricing Advisor & Amazon Publish Panel -->
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Smart Amazon Pricing Advisor &amp; Publish Control</h3>
+                    <p class="muted">Choose a suggested tier or type your custom Amazon price to see live net cut after fees.</p>
+                  </div>
+                </div>
+
+                <div id="suggestionCards" class="suggestion-grid"></div>
+
+                <form id="publishListingForm" class="publish-box">
+                  <div class="publish-inputs">
+                    <div class="control-group">
+                      <label for="decidingPrice">Your Amazon Selling Price (CAD $)</label>
+                      <input type="number" id="decidingPrice" step="0.01" min="1" required />
+                    </div>
+                    <div class="control-group">
+                      <label for="guardrailMaxCost">Max Supplier Cost Ceiling ($)</label>
+                      <input type="number" id="guardrailMaxCost" step="0.01" min="1" required />
+                    </div>
+                    <div class="control-group">
+                      <label for="guardrailMinMargin">Min Net Margin Floor (%)</label>
+                      <input type="number" id="guardrailMinMargin" step="0.5" min="0" max="75" required />
+                    </div>
+                    <div class="control-group" style="justify-content:flex-end;">
+                      <label class="checkbox-inline" style="margin-top:20px;">
+                        <input type="checkbox" id="listingAutoFulfill" checked />
+                        <span>Auto-Fulfill Orders</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div id="liveProfitBreakdown" class="profit-strip"></div>
+
+                  <div class="publish-actions">
+                    <button type="submit" id="btnPublishListing" class="btn btn-emerald">
+                      🚀 Publish / Update on My Amazon Store
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: MY AMAZON STORE ==================== -->
+      <section id="tab-store" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>Active &amp; Managed Amazon Store Listings</h3>
+              <p class="muted">Full control over your storefront inventory — adjust prices, pause/resume listings, or test an incoming customer order.</p>
+            </div>
+            <button id="btnQuickSimFromStore" class="btn btn-primary btn-sm">⚡ Simulate Customer Order</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ASIN / SKU</th>
+                  <th>Product</th>
+                  <th>Your Price</th>
+                  <th>Cheapest Supplier</th>
+                  <th>Est. Net Cut</th>
+                  <th>Guardrails</th>
+                  <th>Orders / Realized</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="storeListingsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: CUSTOMER CHECKOUT SIMULATOR ==================== -->
+      <section id="tab-checkout" class="tab-panel">
+        <div class="checkout-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Mock Amazon Storefront Checkout</h3>
+                <p class="muted">Simulate a customer buying from your Amazon Store. Watch the agent verify the cheapest retailer, place the supplier PO, charge the customer, and lock your profit.</p>
+              </div>
+              <button id="btnSimulateRandomOrder" class="btn btn-secondary btn-sm">⚡ 1-Click Random Order</button>
+            </div>
+
+            <form id="checkoutForm" class="form-grid">
+              <div class="control-group full-width">
+                <label for="simListingSelect">Select Active Amazon Listing</label>
+                <select id="simListingSelect" required></select>
+              </div>
+
+              <div class="control-group">
+                <label for="simQty">Quantity</label>
+                <input type="number" id="simQty" min="1" max="10" value="1" required />
+              </div>
+
+              <div class="control-group">
+                <label for="simPaymentLabel">Customer Payment Method (Tokenized)</label>
+                <select id="simPaymentLabel">
+                  <option value="Visa •••• 4242">Visa •••• 4242</option>
+                  <option value="Mastercard •••• 8819">Mastercard •••• 8819</option>
+                  <option value="Amex •••• 3001">Amex •••• 3001</option>
+                </select>
+              </div>
+
+              <div class="control-group">
+                <label for="simCustomerName">Customer Full Name</label>
+                <input type="text" id="simCustomerName" value="Sarah Jenkins" required />
+              </div>
+
+              <div class="control-group">
+                <label for="simCustomerEmail">Customer Email</label>
+                <input type="email" id="simCustomerEmail" value="sarah.jenkins@example.ca" required />
+              </div>
+
+              <div class="control-group full-width">
+                <label for="simStreet">Shipping Street Address</label>
+                <input type="text" id="simStreet" value="250 Yonge St, Suite 1400" required />
+              </div>
+
+              <div class="control-group">
+                <label for="simCity">City</label>
+                <input type="text" id="simCity" value="Toronto" required />
+              </div>
+
+              <div class="control-group">
+                <label for="simProvince">Province</label>
+                <select id="simProvince">
+                  <option value="ON" selected>Ontario (ON)</option>
+                  <option value="BC">British Columbia (BC)</option>
+                  <option value="AB">Alberta (AB)</option>
+                  <option value="QC">Quebec (QC)</option>
+                  <option value="NS">Nova Scotia (NS)</option>
+                  <option value="MB">Manitoba (MB)</option>
+                </select>
+              </div>
+
+              <div class="control-group">
+                <label for="simPostal">Postal Code</label>
+                <input type="text" id="simPostal" value="M5B 2L7" required />
+              </div>
+
+              <div class="control-group full-width">
+                <label class="checkbox-inline failover-toggle">
+                  <input type="checkbox" id="simFailPrimary" />
+                  <span><strong>Failover Drill:</strong> Simulate cheapest supplier suddenly failing at checkout (tests automatic fallback to 2nd cheapest store)</span>
+                </label>
+              </div>
+
+              <div class="full-width">
+                <button type="submit" class="btn btn-emerald btn-block">
+                  🛍️ Place Customer Order &amp; Run Automated Fulfillment
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Live Automated Fulfillment Trace</h3>
+                <p class="muted">Real-time step-by-step execution log from the Fulfillment Orchestrator.</p>
+              </div>
+            </div>
+            <div id="liveOrderResult" class="live-trace-empty">
+              Place a customer order (or click <strong>1-Click Random Order</strong>) to watch the full payment → cheapest-supplier PO → confirmation → net cut pipeline execute here.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: ORDERS & END-TO-END TRACE ==================== -->
+      <section id="tab-orders" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>End-to-End Order Ledger &amp; Shipment Tracking</h3>
+              <p class="muted">Trace every dollar received from your customer, every supplier PO placed, carrier tracking milestones, and your net earnings.</p>
+            </div>
+            <div class="status-pills" id="orderStatusFilters">
+              <button class="pill-filter active" data-status="ALL">All</button>
+              <button class="pill-filter" data-status="CUSTOMER_CONFIRMED">Confirmed</button>
+              <button class="pill-filter" data-status="IN_TRANSIT">In Transit</button>
+              <button class="pill-filter" data-status="OUT_FOR_DELIVERY">Out for Delivery</button>
+              <button class="pill-filter" data-status="DELIVERED">Delivered</button>
+              <button class="pill-filter" data-status="NEEDS_REVIEW">Needs Review</button>
+              <button class="pill-filter" data-status="CANCELLED">Cancelled</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Order / Amazon ID</th>
+                  <th>Product &amp; Qty</th>
+                  <th>Customer</th>
+                  <th>Charged</th>
+                  <th>Cheapest Supplier PO</th>
+                  <th>Fees</th>
+                  <th>Your Net Cut</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ordersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: ANALYTICS & EARNINGS ==================== -->
+      <section id="tab-analytics" class="tab-panel">
+        <div class="analytics-kpi-grid" id="analyticsKpiGrid"></div>
+
+        <div class="charts-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Daily Revenue, Supplier Spend &amp; Net Profit</h3>
+                <p class="muted">End-to-end daily financial performance across fulfilled orders.</p>
+              </div>
+            </div>
+            <div class="chart-box">
+              <canvas id="dailyPnlChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Net Profit by Cheapest Supplier Source</h3>
+                <p class="muted">Which Canadian retailers generate the most margin for your store.</p>
+              </div>
+            </div>
+            <div class="chart-box">
+              <canvas id="retailerProfitChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="charts-grid" style="margin-top:16px;">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Net Profit by Category</h3>
+                <p class="muted">Identify your most lucrative product verticals.</p>
+              </div>
+            </div>
+            <div class="chart-box">
+              <canvas id="categoryProfitChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Top Performing SKUs</h3>
+                <p class="muted">Highest realized profit products on your Amazon Store.</p>
+              </div>
+              <a href="/api/exports/ledger.csv" class="btn btn-secondary btn-sm" download>⬇️ Export Ledger CSV</a>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU / Product</th>
+                    <th>Units</th>
+                    <th>Revenue</th>
+                    <th>Supplier Cost</th>
+                    <th>Net Profit</th>
+                  </tr>
+                </thead>
+                <tbody id="topSkusBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 6: INTEGRATIONS & GUARDRAILS ==================== -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Pricing &amp; Fulfillment Guardrails</h3>
+                <p class="muted">Configure global margin floors, fee buffers, and automated failover policies.</p>
+              </div>
+            </div>
+            <form id="settingsForm" class="form-grid">
+              <div class="control-group">
+                <label for="setStoreName">Amazon Store Name</label>
+                <input type="text" id="setStoreName" required />
+              </div>
+              <div class="control-group">
+                <label for="setSellerId">Amazon Seller ID (Mock / Live)</label>
+                <input type="text" id="setSellerId" required />
+              </div>
+              <div class="control-group">
+                <label for="setMinMargin">Default Min Net Margin Floor (%)</label>
+                <input type="number" id="setMinMargin" step="0.5" min="0" max="60" required />
+              </div>
+              <div class="control-group">
+                <label for="setTargetMargin">Recommended Target Margin (%)</label>
+                <input type="number" id="setTargetMargin" step="0.5" min="5" max="75" required />
+              </div>
+              <div class="control-group">
+                <label for="setRiskBuffer">Return / Risk Reserve Buffer (%)</label>
+                <input type="number" id="setRiskBuffer" step="0.5" min="0" max="20" required />
+              </div>
+              <div class="control-group">
+                <label for="setPayOverhead">Payment / Processing Buffer (%)</label>
+                <input type="number" id="setPayOverhead" step="0.1" min="0" max="10" required />
+              </div>
+              <div class="control-group">
+                <label for="setMaxDrift">Max Supplier Price Drift Ceiling (%)</label>
+                <input type="number" id="setMaxDrift" step="0.5" min="0" max="30" required />
+              </div>
+              <div class="control-group" style="justify-content:center;">
+                <label class="checkbox-inline"><input type="checkbox" id="setAutoFulfill" /> Global Auto-Fulfill Enabled</label>
+                <label class="checkbox-inline" style="margin-top:8px;"><input type="checkbox" id="setAutoFailover" /> Auto-Failover to 2nd Cheapest Supplier</label>
+              </div>
+              <div class="full-width">
+                <button type="submit" class="btn btn-primary">💾 Save Guardrail Settings</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Mock → Live Production Integration Checklist</h3>
+                <p class="muted">Swap `app/connectors/mock_*.py` with live adapters using `.env` when ready.</p>
+              </div>
+            </div>
+            <div class="readiness-list">
+              <div class="readiness-item">
+                <div class="readiness-head">
+                  <strong>1. Amazon Seller Central SP-API</strong>
+                  <span class="pill pill-demo">MOCK ACTIVE</span>
+                </div>
+                <p class="muted">Selling on Amazon requires a <strong>Seller Central Professional account</strong> (separate from an Amazon Business buyer account). Populate <code>AMAZON_SELLER_ID</code>, <code>AMAZON_LWA_CLIENT_ID</code>, <code>AMAZON_LWA_CLIENT_SECRET</code>, and <code>AMAZON_LWA_REFRESH_TOKEN</code> in <code>.env</code>.</p>
+              </div>
+              <div class="readiness-item">
+                <div class="readiness-head">
+                  <strong>2. Competitor Price &amp; Inventory Feeds</strong>
+                  <span class="pill pill-demo">MOCK ACTIVE</span>
+                </div>
+                <p class="muted">Connect authorized retailer affiliate/partner product feeds or wholesale supplier EDI/APIs (Home Depot, Canadian Tire, Shoppers, Superstore, Walmart, Costco, Staples) into <code>RetailerConnector</code>.</p>
+              </div>
+              <div class="readiness-item">
+                <div class="readiness-head">
+                  <strong>3. Amazon Drop Shipping Policy &amp; Seller-of-Record</strong>
+                  <span class="pill pill-warn">REQUIRED FOR LIVE</span>
+                </div>
+                <p class="muted">Amazon requires you to be the <strong>Seller of Record</strong> on all packing slips/invoices with no third-party retail branding or receipts. For live scale, route through wholesale distributors or a prep/3PL partner.</p>
+              </div>
+              <div class="readiness-item">
+                <div class="readiness-head">
+                  <strong>4. Settlement, Tax (GST/HST) &amp; Payout Reconciliation</strong>
+                  <span class="pill pill-subtle">BUILT INTO LEDGER</span>
+                </div>
+                <p class="muted">Amazon collects customer payments and disburses net payouts minus referral fees. Export your full P&amp;L anytime via <code>/api/exports/ledger.csv</code>.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: ORDER TRACE INSPECTOR ==================== -->
+  <div id="orderTraceModal" class="modal-backdrop hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="traceModalTitle">Order Trace</h3>
+          <p id="traceModalSubtitle" class="muted"></p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnCloseTraceModal">✕ Close</button>
+      </div>
+      <div id="traceModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADD NEW PRODUCT ==================== -->
+  <div id="addProductModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3>Add New Product to Sourcing Catalog</h3>
+          <p class="muted">Track a new SKU and enter initial prices from 2+ Canadian stores.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnCloseAddProduct">✕ Close</button>
+      </div>
+      <form id="addProductForm" class="modal-body form-grid">
+        <div class="control-group">
+          <label for="newProdSku">SKU</label>
+          <input type="text" id="newProdSku" placeholder="e.g. SS-HUG-SZ3-120" required />
+        </div>
+        <div class="control-group">
+          <label for="newProdBrand">Brand</label>
+          <input type="text" id="newProdBrand" placeholder="e.g. Huggies" required />
+        </div>
+        <div class="control-group full-width">
+          <label for="newProdName">Product Name</label>
+          <input type="text" id="newProdName" placeholder="e.g. Huggies Little Snugglers Diapers Size 3 (120 ct)" required />
+        </div>
+        <div class="control-group">
+          <label for="newProdCategory">Category</label>
+          <select id="newProdCategory" required></select>
+        </div>
+        <div class="control-group">
+          <label for="newProdUpc">UPC / Barcode (Optional)</label>
+          <input type="text" id="newProdUpc" placeholder="036000123456" />
+        </div>
+        <div class="control-group full-width">
+          <label for="newProdDesc">Description</label>
+          <input type="text" id="newProdDesc" placeholder="Short product notes..." />
+        </div>
+
+        <div class="full-width divider-label">Initial Competitor Quotes</div>
+        <div class="control-group">
+          <label for="newQuote1Store">Store #1</label>
+          <select id="newQuote1Store" required></select>
+        </div>
+        <div class="control-group">
+          <label for="newQuote1Price">Store #1 Price (CAD $)</label>
+          <input type="number" id="newQuote1Price" step="0.01" min="0.50" placeholder="39.99" required />
+        </div>
+        <div class="control-group">
+          <label for="newQuote2Store">Store #2</label>
+          <select id="newQuote2Store" required></select>
+        </div>
+        <div class="control-group">
+          <label for="newQuote2Price">Store #2 Price (CAD $)</label>
+          <input type="number" id="newQuote2Price" step="0.01" min="0.50" placeholder="52.99" required />
+        </div>
+
+        <div class="full-width" style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+          <button type="button" class="btn btn-ghost" id="btnCancelAddProduct">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Product &amp; Compare</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
