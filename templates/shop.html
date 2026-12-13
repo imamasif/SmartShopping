@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartShopping Store — Everyday Essentials, Verified Savings &amp; Easy Returns</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/shop.css" />
+</head>
+<body>
+  <a href="#mainCatalog" class="skip-link">Skip to products</a>
+
+  <!-- Announcement & Value Bar -->
+  <div class="promo-bar" role="region" aria-label="Store Benefits">
+    <span>🚚 Free Canadian shipping on orders over <strong id="promoFreeShip">$50</strong></span>
+    <span>•</span>
+    <span>↩️ Hassle-free prepaid returns on every item</span>
+    <span>•</span>
+    <span>🏷️ Use promo code <code>SMART5</code> at checkout for 5% off</span>
+  </div>
+
+  <!-- Triggered Price Alert Banner (auto-appears when a watched item hits target price!) -->
+  <div id="triggeredAlertBanner" class="alert-banner hidden" role="status" aria-live="polite">
+    <div class="alert-banner-inner">
+      <span id="triggeredAlertText">🔔 Price Drop Alert Triggered!</span>
+      <button class="m-btn m-btn-sm m-btn-light" id="btnViewTriggeredAlerts">View Price Alerts</button>
+    </div>
+  </div>
+
+  <!-- Sticky Mantine-Style Header -->
+  <header class="shop-header" role="banner">
+    <div class="header-inner">
+      <a href="/shop" class="shop-brand" aria-label="SmartShopping Home">
+        <div class="brand-icon">S</div>
+        <div>
+          <strong id="shopBrandName">SmartShopping</strong>
+          <span>Canada Direct Store</span>
+        </div>
+      </a>
+
+      <div class="header-search" role="search">
+        <label for="shopSearchInput" class="sr-only">Search products</label>
+        <input type="search" id="shopSearchInput" placeholder="Search Pampers, DEWALT, Lavazza, Air Fryer, Tide..." autocomplete="off" />
+        <button id="btnClearSearch" class="search-clear hidden" aria-label="Clear search">✕</button>
+      </div>
+
+      <div class="header-actions">
+        <div class="m-segmented" role="group" aria-label="Theme">
+          <button class="seg-btn active" data-theme-choice="white" title="Light Mode">☀️</button>
+          <button class="seg-btn" data-theme-choice="night" title="Night Mode">🌙</button>
+          <button class="seg-btn" data-theme-choice="black" title="Pure Black OLED">⚫</button>
+        </div>
+
+        <button class="action-pill" id="btnOpenOrders" aria-label="Track orders and returns">
+          <span>📦 Orders &amp; Returns</span>
+        </button>
+
+        <button class="action-icon-btn" id="btnOpenAlerts" aria-label="Price drop alerts" title="Price Drop Reminders">
+          🔔 <span id="badgeAlerts" class="count-badge hidden">0</span>
+        </button>
+
+        <button class="action-icon-btn" id="btnOpenWishlist" aria-label="Wishlist" title="Saved Wishlist">
+          ❤️ <span id="badgeWishlist" class="count-badge hidden">0</span>
+        </button>
+
+        <button class="m-btn m-btn-primary cart-trigger" id="btnOpenCart" aria-label="Shopping cart">
+          🛒 Cart <span id="badgeCart" class="cart-count-pill">0</span>
+        </button>
+
+        <a href="/" class="m-btn m-btn-outline m-btn-sm" title="Switch to Admin Control Center">⚙️ Admin</a>
+      </div>
+    </div>
+
+    <!-- Category Navigation Bar -->
+    <nav class="category-nav" aria-label="Product Categories">
+      <div class="category-nav-inner" id="shopCategoryBar"></div>
+    </nav>
+  </header>
+
+  <!-- Main Content -->
+  <main id="mainCatalog" class="shop-main">
+    <!-- Hero Spotlight -->
+    <section class="hero-card" aria-label="Store Highlights">
+      <div class="hero-copy">
+        <span class="m-badge m-badge-emerald">VERIFIED CANADIAN RETAIL SAVINGS</span>
+        <h1>Everyday Essentials, Delivered Faster for Less.</h1>
+        <p>Curated daily from top Canadian brands — complete with real product photos &amp; videos, instant price-drop alerts, transparent checkout, and easy prepaid returns.</p>
+        <div class="hero-cta-row">
+          <button class="m-btn m-btn-primary" id="btnHeroBrowseDeals">🔥 Shop Featured Deals</button>
+          <button class="m-btn m-btn-outline" id="btnHeroTrackReturn">↩️ Track Order or Start Return</button>
+        </div>
+      </div>
+      <div class="hero-trust-grid">
+        <div class="trust-tile">
+          <strong>⚡ Fast Dispatch</strong>
+          <span>2–3 day tracked Canadian shipping</span>
+        </div>
+        <div class="trust-tile">
+          <strong>🔔 Smart Price Watch</strong>
+          <span>Set your target price &amp; get notified</span>
+        </div>
+        <div class="trust-tile">
+          <strong>↩️ Easy Returns</strong>
+          <span>Prepaid labels &amp; instant RMA tracking</span>
+        </div>
+        <div class="trust-tile">
+          <strong>🔒 Protected Pay</strong>
+          <span>Charged only when stock is confirmed</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section Tabs + Sort Bar -->
+    <div class="catalog-toolbar">
+      <div class="section-pills" id="sectionPills" role="tablist" aria-label="Store Sections"></div>
+      <div class="sort-controls">
+        <span id="resultsSummary" class="muted-sm">Loading catalog...</span>
+        <label for="shopSortSelect" class="sr-only">Sort products</label>
+        <select id="shopSortSelect" class="m-select">
+          <option value="featured">Sort: Featured</option>
+          <option value="savings">Biggest Savings %</option>
+          <option value="price_asc">Price: Low to High</option>
+          <option value="price_desc">Price: High to Low</option>
+          <option value="rating">Highest Rated</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Product Grid -->
+    <section id="shopProductGrid" class="product-grid" aria-label="Products"></section>
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="shopToast" class="shop-toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- ==================== SLIDE-OVER DRAWER: SHOPPING CART ==================== -->
+  <div id="cartDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cartDrawerTitle">
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h2 id="cartDrawerTitle">🛒 Shopping Cart</h2>
+          <p id="cartSubMeta" class="muted-sm">0 items</p>
+        </div>
+        <button class="m-icon-close" data-close="cartDrawerBackdrop" aria-label="Close cart">✕</button>
+      </div>
+
+      <div id="freeShipProgressBox" class="free-ship-box"></div>
+      <div id="cartItemsContainer" class="drawer-body"></div>
+
+      <div class="drawer-footer">
+        <div class="summary-line"><span>Subtotal</span><strong id="cartSubtotal" class="mono">$0.00</strong></div>
+        <div class="summary-line"><span>Estimated Shipping</span><strong id="cartShipping" class="mono">$0.00</strong></div>
+        <button id="btnProceedCheckout" class="m-btn m-btn-emerald m-btn-block" disabled>
+          Proceed to Secure Checkout →
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== SLIDE-OVER DRAWER: WISHLIST ==================== -->
+  <div id="wishlistDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wishlistTitle">
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h2 id="wishlistTitle">❤️ Saved Wishlist</h2>
+          <p class="muted-sm">Move items to cart or set a price-drop reminder.</p>
+        </div>
+        <button class="m-icon-close" data-close="wishlistDrawerBackdrop" aria-label="Close wishlist">✕</button>
+      </div>
+      <div id="wishlistContainer" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- ==================== SLIDE-OVER DRAWER: PRICE ALERTS ==================== -->
+  <div id="alertsDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="alertsTitle">
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h2 id="alertsTitle">🔔 Price Drop Reminders</h2>
+          <p class="muted-sm">Get alerted immediately when watched items hit your target price.</p>
+        </div>
+        <button class="m-icon-close" data-close="alertsDrawerBackdrop" aria-label="Close price alerts">✕</button>
+      </div>
+      <div id="alertsContainer" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- ==================== MODAL: PRODUCT DETAIL (IMAGES + VIDEO + RETURN POLICY) ==================== -->
+  <div id="productDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal-card modal-xl">
+      <div class="modal-head">
+        <div>
+          <span id="detailBrandCat" class="m-badge m-badge-subtle">Brand · Category</span>
+          <h2 id="detailTitle" style="margin-top:6px;">Product Name</h2>
+        </div>
+        <button class="m-icon-close" data-close="productDetailModal" aria-label="Close product details">✕</button>
+      </div>
+      <div id="productDetailBody" class="detail-grid"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SET PRICE ALERT ==================== -->
+  <div id="priceAlertModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="alertModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <div>
+          <h2 id="alertModalTitle">🔔 Set Price-Drop Alert</h2>
+          <p id="alertModalProduct" class="muted-sm"></p>
+        </div>
+        <button class="m-icon-close" data-close="priceAlertModal" aria-label="Close">✕</button>
+      </div>
+      <form id="priceAlertForm" class="m-form">
+        <input type="hidden" id="alertListingId" />
+        <div class="m-field">
+          <label for="alertTargetPrice">Notify me when price drops to or below (CAD $)</label>
+          <input type="number" id="alertTargetPrice" step="0.01" min="1" required />
+        </div>
+        <div class="m-field">
+          <label for="alertEmail">Your Email Address</label>
+          <input type="email" id="alertEmail" placeholder="you@example.ca" required />
+        </div>
+        <button type="submit" class="m-btn m-btn-primary m-btn-block">Create Price Alert</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: MULTI-STEP CHECKOUT & PAYMENT ==================== -->
+  <div id="checkoutModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="checkoutTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div>
+          <h2 id="checkoutTitle">🔒 Secure Multi-Step Checkout</h2>
+          <p class="muted-sm">Payment is only captured once your item is verified in stock &amp; dispatched.</p>
+        </div>
+        <button class="m-icon-close" data-close="checkoutModal" aria-label="Close checkout">✕</button>
+      </div>
+
+      <!-- Mantine Stepper -->
+      <div class="m-stepper" id="checkoutStepper">
+        <div class="step active" data-step="1"><span>1</span> Shipping</div>
+        <div class="step" data-step="2"><span>2</span> Payment</div>
+        <div class="step" data-step="3"><span>3</span> Review &amp; Pay</div>
+        <div class="step" data-step="4"><span>4</span> Confirmation</div>
+      </div>
+
+      <form id="storeCheckoutForm">
+        <!-- Step 1: Shipping -->
+        <div class="checkout-step active" data-step-panel="1">
+          <div class="m-grid-2">
+            <div class="m-field">
+              <label for="chkName">Full Name</label>
+              <input type="text" id="chkName" value="Maya Patel" required />
+            </div>
+            <div class="m-field">
+              <label for="chkEmail">Email for Receipt &amp; Tracking</label>
+              <input type="email" id="chkEmail" value="maya.patel@example.ca" required />
+            </div>
+            <div class="m-field full-span">
+              <label for="chkStreet">Street Address</label>
+              <input type="text" id="chkStreet" value="145 Front St W, Unit 804" required />
+            </div>
+            <div class="m-field">
+              <label for="chkCity">City</label>
+              <input type="text" id="chkCity" value="Toronto" required />
+            </div>
+            <div class="m-field">
+              <label for="chkProvince">Province (Auto-calculates Tax)</label>
+              <select id="chkProvince">
+                <option value="ON" selected>Ontario (13% HST)</option>
+                <option value="BC">British Columbia (12%)</option>
+                <option value="AB">Alberta (5% GST)</option>
+                <option value="QC">Quebec (14.975%)</option>
+                <option value="NS">Nova Scotia (15% HST)</option>
+                <option value="MB">Manitoba (12%)</option>
+                <option value="SK">Saskatchewan (11%)</option>
+              </select>
+            </div>
+            <div class="m-field">
+              <label for="chkPostal">Postal Code</label>
+              <input type="text" id="chkPostal" value="M5J 2L7" required />
+            </div>
+            <div class="m-field">
+              <label for="chkPhone">Phone (Delivery Updates)</label>
+              <input type="text" id="chkPhone" value="416-555-0194" />
+            </div>
+          </div>
+          <div class="step-actions">
+            <button type="button" class="m-btn m-btn-primary" id="btnStep1Next">Continue to Payment →</button>
+          </div>
+        </div>
+
+        <!-- Step 2: Payment -->
+        <div class="checkout-step" data-step-panel="2">
+          <div class="m-grid-2">
+            <div class="m-field">
+              <label for="chkCardBrand">Card Network</label>
+              <select id="chkCardBrand">
+                <option value="Visa">Visa</option>
+                <option value="Mastercard">Mastercard</option>
+                <option value="Amex">American Express</option>
+              </select>
+            </div>
+            <div class="m-field">
+              <label for="chkCardHolder">Name on Card</label>
+              <input type="text" id="chkCardHolder" value="Maya Patel" required />
+            </div>
+            <div class="m-field full-span">
+              <label for="chkCardNumber">Card Number (Demo Tokenized — Last 4 stored safely)</label>
+              <input type="text" id="chkCardNumber" value="4242 4242 4242 4242" maxlength="19" required />
+            </div>
+            <div class="m-field">
+              <label for="chkExpiry">Expiry (MM/YY)</label>
+              <input type="text" id="chkExpiry" value="08/29" maxlength="5" required />
+            </div>
+            <div class="m-field">
+              <label for="chkCvv">Security Code (CVV)</label>
+              <input type="text" id="chkCvv" value="424" maxlength="4" required />
+            </div>
+            <div class="m-field full-span">
+              <label for="chkPromo">Promo Code (Optional — Try <code>SMART5</code> for 5% off)</label>
+              <input type="text" id="chkPromo" placeholder="SMART5" />
+            </div>
+          </div>
+          <div class="step-actions">
+            <button type="button" class="m-btn m-btn-outline" id="btnStep2Back">← Back</button>
+            <button type="button" class="m-btn m-btn-primary" id="btnStep2Next">Review Order →</button>
+          </div>
+        </div>
+
+        <!-- Step 3: Review & Pay -->
+        <div class="checkout-step" data-step-panel="3">
+          <div id="checkoutReviewBox"></div>
+          <div class="step-actions">
+            <button type="button" class="m-btn m-btn-outline" id="btnStep3Back">← Back</button>
+            <button type="submit" id="btnPlaceFinalOrder" class="m-btn m-btn-emerald">🔒 Place Order &amp; Pay Now</button>
+          </div>
+        </div>
+
+        <!-- Step 4: Confirmation -->
+        <div class="checkout-step" data-step-panel="4">
+          <div id="checkoutReceiptBox"></div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: MY ORDERS & EASY RETURNS ==================== -->
+  <div id="ordersModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ordersModalTitle">
+    <div class="modal-card modal-xl">
+      <div class="modal-head">
+        <div>
+          <h2 id="ordersModalTitle">📦 My Orders &amp; Easy Returns</h2>
+          <p class="muted-sm">Track live shipments or start an instant prepaid return within your protected return window.</p>
+        </div>
+        <button class="m-icon-close" data-close="ordersModal" aria-label="Close orders">✕</button>
+      </div>
+      <div class="orders-lookup-bar">
+        <input type="email" id="lookupOrderEmail" placeholder="Filter by customer email (leave blank for recent orders)..." />
+        <button class="m-btn m-btn-primary m-btn-sm" id="btnLookupOrders">Search Orders</button>
+      </div>
+      <div id="customerOrdersList" class="customer-orders-list"></div>
+    </div>
+  </div>
+
+  <script src="/static/shop.js"></script>
+</body>
+</html>

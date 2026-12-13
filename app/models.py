@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas for SmartShopping API."""
+"""Pydantic request and response schemas for SmartShopping Admin & Customer Storefront APIs."""
 
 from __future__ import annotations
 
@@ -23,7 +23,23 @@ class ProductCreateRequest(BaseModel):
     upc: str = ""
     description: str = ""
     morning_pick: bool = True
+    image_url: str = ""
+    gallery_images: list[str] = Field(default_factory=list)
+    video_url: str = ""
+    highlights: list[str] = Field(default_factory=list)
     quotes: list[QuoteCreateRequest] = Field(default_factory=list)
+
+
+class ProductMediaUpdateRequest(BaseModel):
+    image_url: str = ""
+    gallery_images: list[str] = Field(default_factory=list)
+    video_url: str = ""
+    highlights: list[str] | None = None
+    description: str | None = None
+
+
+class MediaExtractRequest(BaseModel):
+    source_url: str = Field(..., min_length=8, max_length=1000)
 
 
 class PriceEvaluateRequest(BaseModel):
@@ -41,6 +57,8 @@ class ListingPublishRequest(BaseModel):
     max_supplier_cost: float | None = Field(default=None, gt=0)
     min_margin_pct: float | None = Field(default=None, ge=0, le=80)
     auto_fulfill: bool = True
+    show_on_website: bool = True
+    featured_section: str = "Featured Deals"
     notes: str = ""
 
 
@@ -50,6 +68,8 @@ class ListingUpdateRequest(BaseModel):
     max_supplier_cost: float | None = Field(default=None, gt=0)
     min_margin_pct: float | None = Field(default=None, ge=0, le=80)
     auto_fulfill: bool | None = None
+    show_on_website: bool | None = None
+    featured_section: str | None = None
     notes: str | None = None
 
 
@@ -86,4 +106,61 @@ class SettingsUpdateRequest(BaseModel):
     auto_fulfill_enabled: bool | None = None
     auto_failover_enabled: bool | None = None
     max_price_drift_pct: float | None = Field(default=None, ge=0, le=50)
+    return_buffer_days: int | None = Field(default=None, ge=2, le=30)
+    max_customer_return_days: int | None = Field(default=None, ge=7, le=90)
+    min_customer_return_days: int | None = Field(default=None, ge=3, le=30)
+    storefront_free_shipping_threshold: float | None = Field(default=None, ge=0, le=500)
+    storefront_flat_shipping: float | None = Field(default=None, ge=0, le=50)
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+# ==================== CUSTOMER STOREFRONT SCHEMAS ====================
+
+class CartUpdateRequest(BaseModel):
+    session_id: str = Field(..., min_length=3, max_length=80)
+    listing_id: int
+    quantity: int = Field(..., ge=0, le=50)
+
+
+class StorefrontCheckoutRequest(BaseModel):
+    session_id: str = Field(..., min_length=3, max_length=80)
+    customer_name: str = Field(..., min_length=2, max_length=120)
+    customer_email: str = Field(..., min_length=5, max_length=160)
+    customer_phone: str = Field("", max_length=40)
+    shipping_street: str = Field(..., min_length=3, max_length=200)
+    shipping_city: str = Field(..., min_length=2, max_length=80)
+    shipping_province: str = Field("ON", min_length=2, max_length=40)
+    shipping_postal_code: str = Field(..., min_length=3, max_length=20)
+    card_brand: str = Field("Visa", max_length=30)
+    card_last4: str = Field("4242", min_length=4, max_length=4)
+    promo_code: str = Field("", max_length=32)
+
+
+class WishlistToggleRequest(BaseModel):
+    session_id: str = Field(..., min_length=3, max_length=80)
+    listing_id: int
+
+
+class PriceAlertCreateRequest(BaseModel):
+    session_id: str = Field(..., min_length=3, max_length=80)
+    listing_id: int
+    customer_email: str = Field(..., min_length=5, max_length=160)
+    target_price: float = Field(..., gt=0)
+
+
+class ReturnRequestCreate(BaseModel):
+    order_id: int
+    customer_email: str = Field(..., min_length=5, max_length=160)
+    reason: str = Field(..., min_length=3, max_length=200)
+    notes: str = Field("", max_length=500)
+
+
+class ReturnActionRequest(BaseModel):
+    action: Literal[
+        "approve_label",
+        "mark_received_from_customer",
+        "mark_returned_to_source",
+        "issue_refund_close",
+        "reject",
+    ]
+    note: str = ""

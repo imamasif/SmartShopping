@@ -1,4 +1,4 @@
-"""Application configuration, retailer registry, category fees, and default guardrails."""
+"""Application configuration, retailer registry, category fees, return windows, tax rates & guardrails."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-DEFAULT_DB_PATH = DATA_DIR / "smartshopping.db"
+DEFAULT_DB_PATH = Path(os.getenv("SMARTSHOPPING_DB_PATH", str(DATA_DIR / "smartshopping.db")))
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 
 RETAILERS: dict[str, dict[str, Any]] = {
     "home_depot": {
@@ -23,6 +23,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 7.99,
         "avg_delivery_days": 3,
         "carrier": "Purolator",
+        "return_window_days": 90,
+        "category_return_days": {"Electronics & Appliances": 30},
     },
     "canadian_tire": {
         "id": "canadian_tire",
@@ -34,6 +36,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 8.99,
         "avg_delivery_days": 3,
         "carrier": "Canada Post",
+        "return_window_days": 90,
+        "category_return_days": {"Electronics & Appliances": 30},
     },
     "shoppers_drug_mart": {
         "id": "shoppers_drug_mart",
@@ -45,6 +49,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 6.99,
         "avg_delivery_days": 2,
         "carrier": "Canada Post",
+        "return_window_days": 30,
+        "category_return_days": {"Groceries & Pantry": 14},
     },
     "superstore": {
         "id": "superstore",
@@ -56,6 +62,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 4.95,
         "avg_delivery_days": 2,
         "carrier": "PC Express / Purolator",
+        "return_window_days": 30,
+        "category_return_days": {"Groceries & Pantry": 14},
     },
     "walmart_ca": {
         "id": "walmart_ca",
@@ -67,6 +75,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 5.97,
         "avg_delivery_days": 2,
         "carrier": "FedEx Canada",
+        "return_window_days": 90,
+        "category_return_days": {"Electronics & Appliances": 30, "Groceries & Pantry": 30},
     },
     "costco_ca": {
         "id": "costco_ca",
@@ -78,6 +88,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 4.99,
         "avg_delivery_days": 3,
         "carrier": "UPS Canada",
+        "return_window_days": 90,
+        "category_return_days": {"Electronics & Appliances": 90},
     },
     "staples_ca": {
         "id": "staples_ca",
@@ -89,6 +101,8 @@ RETAILERS: dict[str, dict[str, Any]] = {
         "default_shipping": 6.95,
         "avg_delivery_days": 2,
         "carrier": "Purolator",
+        "return_window_days": 30,
+        "category_return_days": {"Electronics & Appliances": 14},
     },
 }
 
@@ -101,6 +115,27 @@ CATEGORY_REFERRAL_FEES: dict[str, float] = {
     "Apparel & Clothing": 17.0,
     "Electronics & Appliances": 8.0,
 }
+
+PROVINCE_TAX_RATES: dict[str, float] = {
+    "ON": 0.13,
+    "BC": 0.12,
+    "AB": 0.05,
+    "QC": 0.14975,
+    "NS": 0.15,
+    "NB": 0.15,
+    "NL": 0.15,
+    "PE": 0.15,
+    "MB": 0.12,
+    "SK": 0.11,
+}
+
+FEATURED_SECTIONS: list[str] = [
+    "Featured Deals",
+    "Daily Essentials",
+    "Home & Tools Spotlight",
+    "Baby & Family",
+    "Trending Now",
+]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "mode": os.getenv("SMARTSHOPPING_MODE", "mock"),
@@ -115,8 +150,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "auto_fulfill_enabled": True,
     "auto_failover_enabled": True,
     "max_price_drift_pct": 6.0,
+    # Smart Return Window Margin Policy (Customer Window = min(cap, Source Window - Buffer))
+    "return_buffer_days": 8,
+    "max_customer_return_days": 30,
+    "min_customer_return_days": 7,
+    "storefront_free_shipping_threshold": 50.0,
+    "storefront_flat_shipping": 6.99,
 }
 
 
 def get_referral_fee_pct(category: str) -> float:
     return CATEGORY_REFERRAL_FEES.get(category, 15.0)
+
+
+def get_tax_rate(province: str) -> float:
+    return PROVINCE_TAX_RATES.get(province.upper().strip(), 0.13)

@@ -237,3 +237,147 @@ def test_morning_scan_analytics_and_csv_export(client: TestClient) -> None:
     csv_res = client.get("/api/exports/ledger.csv")
     assert csv_res.status_code == 200
     assert "order_number,amazon_order_id" in csv_res.text
+
+
+def test_storefront_show_hide_and_media_sync(client: TestClient) -> None:
+    shop_page = client.get("/shop")
+    assert shop_page.status_code == 200
+    assert "SmartShopping" in shop_page.text
+
+    catalog_before = client.get("/api/storefront/catalog").json()
+    assert len(catalog_before["items"]) >= 7
+    pampers = next(it for it in catalog_before["items"] if it["sku"] == "SS-PAM-SW4-150")
+    assert pampers["image_url"].startswith("https://")
+    assert pampers["video_url"] != ""
+
+    # Admin updates source image & video -> immediately reflects on live website
+    media_res = client.put(
+        f"/api/products/{pampers['product_id']}/media",
+        json={
+            "image_url": "https://cdn.example.ca/pampers-real.jpg",
+            "gallery_images": ["https://cdn.example.ca/pampers-real.jpg", "https://cdn.example.ca/pampers-side.jpg"],
+            "video_url": "https://cdn.example.ca/pampers-demo.mp4",
+        },
+    )
+    assert media_res.status_code == 200
+
+    # Admin hides item from live website -> disappears from customer storefront
+    hide_res = client.patch(f"/api/listings/{pampers['listing_id']}", json={"show_on_website": False})
+    assert hide_res.status_code == 200
+    assert hide_res.json()["show_on_website"] is False
+
+    catalog_hidden = client.get("/api/storefront/catalog").json()
+    assert all(it["listing_id"] != pampers["listing_id"] for it in catalog_hidden["items"])
+
+    # Admin shows item again -> reappears with updated real media
+    show_res = client.patch(f"/api/listings/{pampers['listing_id']}", json={"show_on_website": True})
+    assert show_res.status_code == 200
+    catalog_shown = client.get("/api/storefront/catalog").json()
+    restored = next(it for it in catalog_shown["items"] if it["listing_id"] == pampers["listing_id"])
+    assert restored["image_url"] == "https://cdn.example.ca/pampers-real.jpg"
+    assert restored["video_url"] == "https://cdn.example.ca/pampers-demo.mp4"
+
+
+def test_cart_wishlist_price_alert_and_multi_item_checkout(client: TestClient) -> None:
+    sid = "pytest-shopper-1"
+    catalog = client.get("/api/storefront/catalog").json()["items"]
+    item_a, item_b = catalog[0], catalog[1]
+
+    # Wishlist toggle on / off / on
+    w1 = client.post("/api/storefront/wishlist/toggle", json={"session_id": sid, "listing_id": item_a["listing_id"]}).json()
+    assert w1["saved"] is True
+    assert len(w1["items"]) == 1
+
+    # Price Alert set below current price -> ACTIVE, then Admin lowers price -> TRIGGERED!
+    target_p = round(item_a["price"] - 4.0, 2)
+    alert = client.post(
+        "/api/storefront/alerts",
+        json={
+            "session_id": sid,
+            "listing_id": item_a["listing_id"],
+            "customer_email": "buyer@example.ca",
+            "target_price": target_p,
+        },
+    ).json()
+    assert alert["status"] == "ACTIVE"
+
+    patch_res = client.patch(f"/api/listings/{item_a['listing_id']}", json={"amazon_price": target_p}).json()
+    assert patch_res["alerts_triggered"] >= 1
+
+    alerts_after = client.get(f"/api/storefront/alerts?session_id={sid}").json()
+    assert alerts_after[0]["status"] == "TRIGGERED"
+    assert alerts_after[0]["triggered_price"] == target_p
+
+    # Shopping Cart + / - steppers
+    c1 = client.put("/api/storefront/cart", json={"session_id": sid, "listing_id": item_a["listing_id"], "quantity": 2}).json()
+    assert c1["total_quantity"] == 2
+    c2 = client.put("/api/storefront/cart", json={"session_id": sid, "listing_id": item_b["listing_id"], "quantity": 1}).json()
+    assert c2["total_quantity"] == 3
+    c3 = client.put("/api/storefront/cart", json={"session_id": sid, "listing_id": item_a["listing_id"], "quantity": 1}).json()
+    assert c3["total_quantity"] == 2
+
+    # Multi-item storefront checkout with SMART5 promo code
+    checkout = client.post(
+        "/api/storefront/checkout",
+        json={
+            "session_id": sid,
+            "customer_name": "Maya Patel",
+            "customer_email": "maya.patel@example.ca",
+            "shipping_street": "145 Front St W",
+            "shipping_city": "Toronto",
+            "shipping_province": "ON",
+            "shipping_postal_code": "M5J 2L7",
+            "card_brand": "Visa",
+            "card_last4": "4242",
+            "promo_code": "SMART5",
+        },
+    )
+    assert checkout.status_code == 201
+    receipt = checkout.json()
+    assert len(receipt["orders"]) == 2
+    assert receipt["promo_discount"] > 0
+    assert receipt["tax_amount"] > 0
+    assert receipt["grand_total"] > 0
+
+    # Cart should now be empty
+    empty_cart = client.get(f"/api/storefront/cart?session_id={sid}").json()
+    assert empty_cart["total_quantity"] == 0
+
+
+def test_smart_return_margin_and_full_rma_lifecycle(client: TestClient) -> None:
+    orders = client.get("/api/storefront/orders").json()
+    pampers_order = next(o for o in orders if o["sku"] == "SS-PAM-SW4-150")
+    pol = pampers_order["return_policy"]
+
+    # Superstore return window is 30d, default buffer is 8d -> customer gets 22d (8d protected margin!)
+    assert pol["source_return_window_days"] == 30
+    assert pol["customer_return_window_days"] == 22
+    assert pol["effective_buffer_days"] == 8
+    assert pol["eligible_for_return"] is True
+
+    # Customer initiates easy return
+    rma_res = client.post(
+        "/api/returns",
+        json={
+            "order_id": pampers_order["id"],
+            "customer_email": pampers_order["customer_email"],
+            "reason": "Ordered wrong diaper size",
+        },
+    )
+    assert rma_res.status_code == 201
+    rma = rma_res.json()
+    assert rma["status"] == "REQUESTED"
+    assert rma["buffer_days"] == 8
+    assert rma["return_label_code"].startswith("PREPAID-CA-")
+
+    # Admin advances RMA through full protected return margin workflow
+    for action, expected in [
+        ("approve_label", "APPROVED_LABEL_SENT"),
+        ("mark_received_from_customer", "RECEIVED_FROM_CUSTOMER"),
+        ("mark_returned_to_source", "RETURNED_TO_SOURCE"),
+        ("issue_refund_close", "REFUNDED_CLOSED"),
+    ]:
+        step = client.post(f"/api/returns/{rma['id']}/action", json={"action": action})
+        assert step.status_code == 200
+        assert step.json()["status"] == expected
+

@@ -63,6 +63,10 @@
         </div>
 
         <div class="topbar-right">
+          <a href="/shop" target="_blank" rel="noopener" class="btn btn-emerald btn-sm" title="Open Customer Shopping Website">
+            🛍️ Open Live Storefront (/shop) ↗
+          </a>
+
           <div class="theme-switcher" role="group" aria-label="Color Theme">
             <button class="theme-btn" data-theme-choice="white" title="Clean White Light Theme">☀️ White</button>
             <button class="theme-btn active" data-theme-choice="night" title="Midnight Blue Night Mode">🌙 Night</button>
@@ -89,9 +93,10 @@
       <!-- Navigation Tabs -->
       <nav class="tabs">
         <button class="tab-btn active" data-tab="sourcing">🌅 Morning Sourcing &amp; Pricing</button>
-        <button class="tab-btn" data-tab="store">📦 My Amazon Store</button>
+        <button class="tab-btn" data-tab="store">📦 Amazon &amp; Website Store</button>
         <button class="tab-btn" data-tab="checkout">🛒 Order Simulator</button>
         <button class="tab-btn" data-tab="orders">🚚 Orders &amp; Trace</button>
+        <button class="tab-btn" data-tab="returns">↩️ Returns &amp; Price Alerts</button>
         <button class="tab-btn" data-tab="analytics">📊 Earnings &amp; Performance</button>
         <button class="tab-btn" data-tab="settings">⚙️ Integrations &amp; Guardrails</button>
       </nav>
@@ -240,10 +245,25 @@
                       <input type="number" id="guardrailMinMargin" step="0.5" min="0" max="75" required />
                     </div>
                     <div class="control-group" style="justify-content:flex-end;">
-                      <label class="checkbox-inline" style="margin-top:20px;">
+                      <label class="checkbox-inline" style="margin-top:8px;">
                         <input type="checkbox" id="listingAutoFulfill" checked />
                         <span>Auto-Fulfill Orders</span>
                       </label>
+                      <label class="checkbox-inline" style="margin-top:6px;">
+                        <input type="checkbox" id="listingShowOnWebsite" checked />
+                        <span>Show on Website (/shop)</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="publish-inputs" style="margin-top:10px;grid-template-columns:1fr 1.6fr;">
+                    <div class="control-group">
+                      <label for="listingFeaturedSection">Website Storefront Section</label>
+                      <select id="listingFeaturedSection"></select>
+                    </div>
+                    <div class="control-group">
+                      <label>Smart Return Window Protection (Auto-Calculated)</label>
+                      <div id="inspReturnMarginPill" class="pill pill-emerald" style="padding:7px 12px;width:fit-content;">—</div>
                     </div>
                   </div>
 
@@ -251,8 +271,42 @@
 
                   <div class="publish-actions">
                     <button type="submit" id="btnPublishListing" class="btn btn-emerald">
-                      🚀 Publish / Update on My Amazon Store
+                      🚀 Publish / Update on Amazon &amp; Live Website
                     </button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Source Media Manager (Real Web Images & Videos for Website Storefront) -->
+              <div class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>Website Product Media (Source Images &amp; Video)</h3>
+                    <p class="muted">Use actual retailer source photos &amp; videos on your storefront (/shop), or auto-extract from a product URL.</p>
+                  </div>
+                  <img id="inspMediaPreview" src="" alt="Product preview" style="width:68px;height:52px;object-fit:cover;border-radius:9px;border:1px solid var(--border);" />
+                </div>
+
+                <div class="inline-form" style="margin-bottom:10px;">
+                  <input type="text" id="mediaExtractUrl" style="flex:1;" placeholder="Paste retailer product URL (e.g. https://www.homedepot.ca/...) to extract images/video" />
+                  <button type="button" id="btnExtractMedia" class="btn btn-secondary btn-sm">🔍 Extract Source Media</button>
+                </div>
+
+                <form id="mediaUpdateForm" class="form-grid">
+                  <div class="control-group full-width">
+                    <label for="mediaMainImage">Main Image URL</label>
+                    <input type="text" id="mediaMainImage" placeholder="https://..." />
+                  </div>
+                  <div class="control-group full-width">
+                    <label for="mediaGalleryUrls">Gallery Image URLs (comma-separated)</label>
+                    <input type="text" id="mediaGalleryUrls" placeholder="https://img1..., https://img2..." />
+                  </div>
+                  <div class="control-group full-width">
+                    <label for="mediaVideoUrl">Product Video URL (MP4 / WebM)</label>
+                    <input type="text" id="mediaVideoUrl" placeholder="https://.../product-demo.mp4" />
+                  </div>
+                  <div class="full-width" style="display:flex;justify-content:flex-end;">
+                    <button type="submit" class="btn btn-primary btn-sm">💾 Save Media to Website</button>
                   </div>
                 </form>
               </div>
@@ -282,7 +336,7 @@
                   <th>Est. Net Cut</th>
                   <th>Guardrails</th>
                   <th>Orders / Realized</th>
-                  <th>Status</th>
+                  <th>Website / Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -430,6 +484,58 @@
         </div>
       </section>
 
+      <!-- ==================== TAB 5: RETURNS (RMA MARGIN) & PRICE ALERTS ==================== -->
+      <section id="tab-returns" class="tab-panel">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-head">
+            <div>
+              <h3>↩️ Customer Returns &amp; Source Return Margin Buffer (RMA Desk)</h3>
+              <p class="muted">Every order keeps a guaranteed buffer between the customer return deadline and the original retailer return cutoff so you always have time to receive and return items safely.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>RMA / Order</th>
+                  <th>Product &amp; Customer</th>
+                  <th>Source Retailer &amp; PO</th>
+                  <th>Return Margin Buffer</th>
+                  <th>Refund</th>
+                  <th>Status</th>
+                  <th>Workflow Actions</th>
+                </tr>
+              </thead>
+              <tbody id="returnsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>🔔 Customer Price-Threshold Alerts (Live Demand Watchlist)</h3>
+              <p class="muted">See exact prices shoppers are waiting for on your website. Lowering a listing to match automatically notifies the shopper!</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Shopper Email</th>
+                  <th>Current Site Price</th>
+                  <th>Customer Target Price</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="adminAlertsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== TAB 5: ANALYTICS & EARNINGS ==================== -->
       <section id="tab-analytics" class="tab-panel">
         <div class="analytics-kpi-grid" id="analyticsKpiGrid"></div>
@@ -537,6 +643,18 @@
               <div class="control-group">
                 <label for="setMaxDrift">Max Supplier Price Drift Ceiling (%)</label>
                 <input type="number" id="setMaxDrift" step="0.5" min="0" max="30" required />
+              </div>
+              <div class="control-group">
+                <label for="setReturnBuffer">Return Safety Buffer Margin (Days)</label>
+                <input type="number" id="setReturnBuffer" min="2" max="30" required />
+              </div>
+              <div class="control-group">
+                <label for="setMaxCustomerReturn">Max Customer Return Cap (Days)</label>
+                <input type="number" id="setMaxCustomerReturn" min="7" max="90" required />
+              </div>
+              <div class="control-group">
+                <label for="setFreeShipThresh">Website Free Shipping Threshold ($)</label>
+                <input type="number" id="setFreeShipThresh" step="1" min="0" max="500" required />
               </div>
               <div class="control-group" style="justify-content:center;">
                 <label class="checkbox-inline"><input type="checkbox" id="setAutoFulfill" /> Global Auto-Fulfill Enabled</label>

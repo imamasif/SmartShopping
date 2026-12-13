@@ -1,4 +1,4 @@
-"""End-to-end automated order fulfillment pipeline, supplier failover, tracking, and morning price scanner."""
+"""End-to-end automated order fulfillment, storefront multi-item checkout, price alerts & return-margin RMA engine."""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ import random
 import uuid
 from typing import Any
 
-from app.config import RETAILERS
+from app.config import RETAILERS, get_tax_rate
 from app.connectors.base import AmazonStoreConnector, RetailerConnector
 from app.database import Database, utc_now_iso
-from app.pricing import analyze_product_pricing, compute_landed_cost, evaluate_margin, round2
+from app.pricing import compute_landed_cost, evaluate_margin, round2
+from app.returns import calculate_return_policy
 
 
 SAMPLE_CUSTOMERS = [
@@ -22,9 +23,17 @@ SAMPLE_CUSTOMERS = [
     ("Ethan MacLeod", "ethan.macleod@example.ca", "1550 Grafton St", "Halifax", "NS", "B3J 2B9", "Mastercard •••• 4421"),
 ]
 
+RMA_TRANSITIONS = {
+    "approve_label": ("APPROVED_LABEL_SENT", "Approved return & emailed prepaid inbound shipping label to customer."),
+    "mark_received_from_customer": ("RECEIVED_FROM_CUSTOMER", "Package received back at our hub & inspected within safety buffer."),
+    "mark_returned_to_source": ("RETURNED_TO_SOURCE", "Item shipped back to original source retailer before source return deadline."),
+    "issue_refund_close": ("REFUNDED_CLOSED", "Customer refund issued & source retailer credit reconciled. RMA closed."),
+    "reject": ("REJECTED", "Return request rejected by store administrator."),
+}
+
 
 class FulfillmentOrchestrator:
-    """Coordinates pricing scans, Amazon order intake, cheapest-supplier PO routing, failover, and tracking."""
+    """Coordinates pricing scans, order intake, cheapest-supplier PO routing, failover, price alerts & RMAs."""
 
     def __init__(
         self,
@@ -53,6 +62,49 @@ class FulfillmentOrchestrator:
             """,
             (order_id, stage, actor, status, message, json.dumps(metadata or {}), utc_now_iso()),
         )
+
+    def evaluate_price_alerts(self) -> list[dict[str, Any]]:
+        """Check all ACTIVE customer price alerts against live storefront listing prices and trigger matches."""
+        now = utc_now_iso()
+        triggered: list[dict[str, Any]] = []
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT a.*, l.amazon_price, l.status AS listing_status, l.show_on_website, p.name AS product_name
+                FROM price_alerts a
+                JOIN amazon_listings l ON l.id = a.listing_id
+                JOIN products p ON p.id = a.product_id
+                WHERE a.status = 'ACTIVE'
+                """
+            ).fetchall()
+            for r in rows:
+                if r["listing_status"] == "ACTIVE" and int(r["show_on_website"]) == 1:
+                    current_price = float(r["amazon_price"])
+                    if current_price <= float(r["target_price"]):
+                        conn.execute(
+                            """
+                            UPDATE price_alerts
+                            SET status = 'TRIGGERED', triggered_price = ?, notified_at = ?
+                            WHERE id = ?
+                            """,
+                            (current_price, now, r["id"]),
+                        )
+                        self.amazon.notify_customer(
+                            r["customer_email"],
+                            f"ALERT-{r['id']}",
+                            f"Price Drop Alert: {r['product_name']} is now ${current_price:.2f}!",
+                            f"Good news! {r['product_name']} dropped to ${current_price:.2f} (your target: ${float(r['target_price']):.2f}).",
+                        )
+                        triggered.append(
+                            {
+                                "id": r["id"],
+                                "product_name": r["product_name"],
+                                "customer_email": r["customer_email"],
+                                "target_price": float(r["target_price"]),
+                                "triggered_price": current_price,
+                            }
+                        )
+        return triggered
 
     def run_morning_price_scan(self) -> dict[str, Any]:
         """Refresh competitor prices across all products and record price history snapshots."""
@@ -93,10 +145,7 @@ class FulfillmentOrchestrator:
                         ),
                     )
                     conn.execute(
-                        """
-                        INSERT INTO price_history (product_id, retailer_id, landed_cost, recorded_at)
-                        VALUES (?, ?, ?, ?)
-                        """,
+                        "INSERT INTO price_history (product_id, retailer_id, landed_cost, recorded_at) VALUES (?, ?, ?, ?)",
                         (prod["id"], q["retailer_id"], new_landed, now),
                     )
                     quotes_updated += 1
@@ -113,10 +162,12 @@ class FulfillmentOrchestrator:
                 (products_scanned, quotes_updated, price_drops, summary, now),
             )
 
+        triggered_alerts = self.evaluate_price_alerts()
         return {
             "products_scanned": products_scanned,
             "quotes_updated": quotes_updated,
             "price_drops_found": price_drops,
+            "alerts_triggered": len(triggered_alerts),
             "summary": summary,
             "scanned_at": now,
         }
@@ -144,7 +195,7 @@ class FulfillmentOrchestrator:
                 "SELECT * FROM amazon_listings WHERE id = ?", (listing_id,)
             ).fetchone()
             if not listing_row:
-                raise ValueError(f"Amazon listing #{listing_id} not found.")
+                raise ValueError(f"Listing #{listing_id} not found.")
             listing = dict(listing_row)
             if listing["status"] != "ACTIVE":
                 raise ValueError(f"Listing #{listing_id} is {listing['status']}. Only ACTIVE listings can accept orders.")
@@ -162,7 +213,6 @@ class FulfillmentOrchestrator:
             amazon_unit_price = round2(float(listing["amazon_price"]))
             customer_total = round2(amazon_unit_price * quantity)
 
-            # 1. Authorize customer payment (hold only — captured ONLY after supplier PO succeeds)
             auth = self.amazon.authorize_customer_payment(customer_total, payment_method_label)
             count_row = conn.execute("SELECT COUNT(*) AS c FROM orders").fetchone()
             seq = 1001 + int(count_row["c"])
@@ -180,27 +230,10 @@ class FulfillmentOrchestrator:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ORDER_RECEIVED', 0, ?, ?)
                 """,
                 (
-                    order_number,
-                    amazon_order_id,
-                    listing["id"],
-                    product["id"],
-                    product["name"],
-                    product["sku"],
-                    product["category"],
-                    quantity,
-                    customer_name,
-                    customer_email,
-                    shipping_street,
-                    shipping_city,
-                    shipping_province,
-                    shipping_postal_code,
-                    payment_method_label,
-                    auth.auth_id,
-                    auth.status,
-                    amazon_unit_price,
-                    customer_total,
-                    now,
-                    now,
+                    order_number, amazon_order_id, listing["id"], product["id"], product["name"], product["sku"],
+                    product["category"], quantity, customer_name, customer_email, shipping_street,
+                    shipping_city, shipping_province, shipping_postal_code, payment_method_label,
+                    auth.auth_id, auth.status, amazon_unit_price, customer_total, now, now,
                 ),
             )
             order_id = int(cur.lastrowid)
@@ -214,7 +247,6 @@ class FulfillmentOrchestrator:
                 metadata={"amazon_order_id": amazon_order_id, "auth_id": auth.auth_id, "amount": customer_total},
             )
 
-            # Check if auto-fulfill is enabled globally and on this listing
             auto_enabled = bool(settings.get("auto_fulfill_enabled", True)) and bool(listing["auto_fulfill"])
             if not auto_enabled:
                 reason = "Auto-fulfill is paused. Awaiting manual approval before placing supplier order."
@@ -254,26 +286,16 @@ class FulfillmentOrchestrator:
         min_margin_pct = float(listing["min_margin_pct"])
         auto_failover = bool(settings.get("auto_failover_enabled", True))
 
-        # 2. Re-verify live offers across all retailers and rank cheapest in-stock first
         verified_candidates: list[dict[str, Any]] = []
         for q in quotes:
             live = self.retailer.verify_live_offer(product, q)
             landed = compute_landed_cost(live["unit_price"], live["shipping_fee"])
             meta = RETAILERS.get(q["retailer_id"], {})
             verified_candidates.append(
-                {
-                    **q,
-                    **live,
-                    "landed_cost": landed,
-                    "retailer_name": meta.get("name", q["retailer_id"]),
-                }
+                {**q, **live, "landed_cost": landed, "retailer_name": meta.get("name", q["retailer_id"])}
             )
 
-        in_stock_sorted = sorted(
-            [c for c in verified_candidates if c["in_stock"]],
-            key=lambda x: x["landed_cost"],
-        )
-
+        in_stock_sorted = sorted([c for c in verified_candidates if c["in_stock"]], key=lambda x: x["landed_cost"])
         if not in_stock_sorted:
             reason = "All tracked retailers are currently out of stock. Customer payment hold preserved (not charged)."
             conn.execute(
@@ -294,7 +316,6 @@ class FulfillmentOrchestrator:
             metadata={"candidates": [{"retailer": c["retailer_name"], "landed_cost": c["landed_cost"]} for c in in_stock_sorted]},
         )
 
-        # 3. Try cheapest qualifying supplier (with automatic failover to 2nd cheapest if enabled)
         shipping_address = {
             "name": order["customer_name"],
             "street": order["shipping_street"],
@@ -378,7 +399,14 @@ class FulfillmentOrchestrator:
             )
             return
 
-        # 4. Supplier order succeeded -> Capture customer payment at YOUR Amazon price & confirm to customer
+        # Compute protected return window with buffer before source retailer deadline
+        ret_policy = calculate_return_policy(
+            retailer_id=chosen_result.retailer_id,
+            category=product["category"],
+            settings=settings,
+            order_date_iso=order["created_at"],
+        )
+
         capture = self.amazon.capture_customer_payment(order["payment_auth_id"], chosen_financials["gross_revenue"])
         notify = self.amazon.notify_customer(
             customer_email=order["customer_email"],
@@ -386,7 +414,8 @@ class FulfillmentOrchestrator:
             subject=f"Order Confirmed — {order['amazon_order_id']}",
             body=(
                 f"Hi {order['customer_name']}, your order for {quantity}x {product['name']} is confirmed! "
-                f"Carrier: {chosen_result.carrier}, Tracking: {chosen_result.tracking_number}."
+                f"Carrier: {chosen_result.carrier}, Tracking: {chosen_result.tracking_number}. "
+                f"Easy {ret_policy['customer_return_window_days']}-day return guarantee included."
             ),
         )
 
@@ -409,24 +438,21 @@ class FulfillmentOrchestrator:
                 status = 'CUSTOMER_CONFIRMED',
                 customer_notified = 1,
                 failure_reason = '',
+                customer_return_window_days = ?,
+                source_return_window_days = ?,
+                customer_return_deadline = ?,
+                source_return_deadline = ?,
                 updated_at = ?
             WHERE id = ?
             """,
             (
-                capture.status,
-                chosen_result.retailer_id,
-                chosen_result.retailer_name,
-                chosen_result.supplier_po_id,
-                chosen_result.unit_cost,
-                chosen_result.total_cost,
-                chosen_financials["amazon_fee"],
-                overhead_total,
-                chosen_financials["net_profit"],
-                chosen_financials["net_margin_pct"],
-                chosen_result.carrier,
+                capture.status, chosen_result.retailer_id, chosen_result.retailer_name, chosen_result.supplier_po_id,
+                chosen_result.unit_cost, chosen_result.total_cost, chosen_financials["amazon_fee"], overhead_total,
+                chosen_financials["net_profit"], chosen_financials["net_margin_pct"], chosen_result.carrier,
                 chosen_result.tracking_number,
-                utc_now_iso(),
-                order_id,
+                ret_policy["customer_return_window_days"], ret_policy["source_return_window_days"],
+                ret_policy["customer_return_deadline"], ret_policy["source_return_deadline"],
+                utc_now_iso(), order_id,
             ),
         )
 
@@ -435,10 +461,204 @@ class FulfillmentOrchestrator:
             order_id,
             "CUSTOMER_CONFIRMED",
             "AmazonStoreConnector",
-            f"{capture.message} Your net cut: ${chosen_financials['net_profit']:.2f} "
-            f"({chosen_financials['net_margin_pct']:.1f}% margin). Confirmation dispatched to {order['customer_email']}.",
-            metadata={"notification": notify, "net_profit": chosen_financials["net_profit"]},
+            f"{capture.message} Net cut: ${chosen_financials['net_profit']:.2f} "
+            f"({chosen_financials['net_margin_pct']:.1f}%). Return window locked: "
+            f"{ret_policy['customer_return_window_days']}d customer vs {ret_policy['source_return_window_days']}d source "
+            f"({ret_policy['effective_buffer_days']}d safety buffer).",
+            metadata={"notification": notify, "net_profit": chosen_financials["net_profit"], "return_policy": ret_policy},
         )
+
+    def process_storefront_checkout(
+        self,
+        *,
+        session_id: str,
+        customer_name: str,
+        customer_email: str,
+        shipping_street: str,
+        shipping_city: str,
+        shipping_province: str,
+        shipping_postal_code: str,
+        card_brand: str,
+        card_last4: str,
+        promo_code: str = "",
+    ) -> dict[str, Any]:
+        """Convert customer's multi-item storefront shopping cart into fulfilled orders & clear cart."""
+        settings = self.db.get_settings()
+        with self.db.connect() as conn:
+            cart_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT c.listing_id, c.quantity, l.amazon_price, l.status, l.show_on_website, p.name AS product_name
+                    FROM cart_items c
+                    JOIN amazon_listings l ON l.id = c.listing_id
+                    JOIN products p ON p.id = l.product_id
+                    WHERE c.session_id = ?
+                    ORDER BY c.id ASC
+                    """,
+                    (session_id,),
+                ).fetchall()
+            ]
+        if not cart_rows:
+            raise ValueError("Your shopping cart is empty.")
+
+        for row in cart_rows:
+            if row["status"] != "ACTIVE" or int(row["show_on_website"]) != 1:
+                raise ValueError(f"Item '{row['product_name']}' is no longer available on the storefront.")
+
+        payment_label = f"{card_brand} •••• {card_last4}"
+        created_orders: list[dict[str, Any]] = []
+        subtotal = 0.0
+
+        for row in cart_rows:
+            order = self.process_customer_order(
+                listing_id=int(row["listing_id"]),
+                quantity=int(row["quantity"]),
+                customer_name=customer_name,
+                customer_email=customer_email,
+                shipping_street=shipping_street,
+                shipping_city=shipping_city,
+                shipping_province=shipping_province,
+                shipping_postal_code=shipping_postal_code,
+                payment_method_label=payment_label,
+            )
+            created_orders.append(order)
+            subtotal = round2(subtotal + float(order["customer_total_paid"]))
+
+        free_thresh = float(settings.get("storefront_free_shipping_threshold", 50.0))
+        flat_ship = float(settings.get("storefront_flat_shipping", 6.99))
+        shipping_fee = 0.0 if subtotal >= free_thresh else flat_ship
+        promo_discount = round2(subtotal * 0.05) if promo_code.strip().upper() == "SMART5" else 0.0
+        taxable = max(0.0, subtotal - promo_discount)
+        tax_rate = get_tax_rate(shipping_province)
+        tax_amount = round2(taxable * tax_rate)
+        grand_total = round2(taxable + shipping_fee + tax_amount)
+
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM cart_items WHERE session_id = ?", (session_id,))
+
+        return {
+            "checkout_id": f"CHK-{uuid.uuid4().hex[:8].upper()}",
+            "customer_name": customer_name,
+            "customer_email": customer_email,
+            "payment_method_label": payment_label,
+            "subtotal": subtotal,
+            "promo_discount": promo_discount,
+            "shipping_fee": shipping_fee,
+            "tax_rate_pct": round2(tax_rate * 100.0),
+            "tax_amount": tax_amount,
+            "grand_total": grand_total,
+            "orders": created_orders,
+        }
+
+    def create_return_request(
+        self,
+        *,
+        order_id: int,
+        customer_email: str,
+        reason: str,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        """Validate smart return window and generate an RMA with protected source-return buffer."""
+        settings = self.db.get_settings()
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            if not row:
+                raise ValueError(f"Order #{order_id} not found.")
+            order = dict(row)
+            if order["status"] == "CANCELLED":
+                raise ValueError("Cancelled orders cannot be returned.")
+            if order["customer_email"].strip().lower() != customer_email.strip().lower():
+                raise ValueError("Email address does not match the customer on this order.")
+
+            existing = conn.execute(
+                "SELECT id, rma_number FROM return_requests WHERE order_id = ? AND status != 'REJECTED'",
+                (order_id,),
+            ).fetchone()
+            if existing:
+                raise ValueError(f"Return request {existing['rma_number']} already exists for this order.")
+
+            pol = calculate_return_policy(
+                retailer_id=order["supplier_retailer_id"] or "superstore",
+                category=order["category"],
+                settings=settings,
+                order_date_iso=order["created_at"],
+            )
+            if not pol["eligible_for_return"]:
+                raise ValueError(
+                    f"Customer return window ({pol['customer_return_window_days']} days) has closed "
+                    f"on {pol['customer_return_deadline'][:10]}."
+                )
+
+            rma_number = f"RMA-{uuid.uuid4().hex[:6].upper()}"
+            label_code = f"PREPAID-CA-{uuid.uuid4().hex[:8].upper()}"
+            cur = conn.execute(
+                """
+                INSERT INTO return_requests (
+                    rma_number, order_id, order_number, product_name, sku,
+                    customer_name, customer_email, supplier_retailer_id, supplier_retailer_name,
+                    supplier_po_id, reason, notes, refund_amount,
+                    customer_return_window_days, source_return_window_days, buffer_days,
+                    customer_return_deadline, source_return_deadline, return_label_code,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?)
+                """,
+                (
+                    rma_number, order["id"], order["order_number"], order["product_name"], order["sku"],
+                    order["customer_name"], order["customer_email"], order["supplier_retailer_id"],
+                    order["supplier_retailer_name"], order["supplier_po_id"], reason.strip(), notes.strip(),
+                    order["customer_total_paid"],
+                    pol["customer_return_window_days"], pol["source_return_window_days"], pol["effective_buffer_days"],
+                    pol["customer_return_deadline"], pol["source_return_deadline"], label_code,
+                    now, now,
+                ),
+            )
+            rma_id = int(cur.lastrowid)
+
+            self._add_event(
+                conn,
+                order["id"],
+                "RETURN_REQUESTED",
+                "ReturnMarginEngine",
+                f"Customer opened {rma_number} ({reason}). Protected source-return buffer: "
+                f"{pol['effective_buffer_days']} days (Customer deadline {pol['customer_return_deadline'][:10]} "
+                f"vs {pol['retailer_name']} deadline {pol['source_return_deadline'][:10]}).",
+                status="WARN",
+            )
+            return dict(conn.execute("SELECT * FROM return_requests WHERE id = ?", (rma_id,)).fetchone())
+
+    def advance_return_request(self, return_id: int, action: str, note: str = "") -> dict[str, Any]:
+        if action not in RMA_TRANSITIONS:
+            raise ValueError(f"Unsupported return action: {action}")
+        next_status, default_msg = RMA_TRANSITIONS[action]
+        now = utc_now_iso()
+
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM return_requests WHERE id = ?", (return_id,)).fetchone()
+            if not row:
+                raise ValueError(f"Return request #{return_id} not found.")
+            rma = dict(row)
+
+            conn.execute(
+                "UPDATE return_requests SET status = ?, updated_at = ? WHERE id = ?",
+                (next_status, now, return_id),
+            )
+            if next_status == "REFUNDED_CLOSED":
+                conn.execute(
+                    "UPDATE orders SET payment_status = 'REFUNDED', updated_at = ? WHERE id = ?",
+                    (now, rma["order_id"]),
+                )
+
+            msg = f"[{rma['rma_number']}] {default_msg}" + (f" Note: {note}" if note else "")
+            self._add_event(conn, rma["order_id"], f"RMA_{next_status}", "ReturnOperations", msg, status="OK" if next_status != "REJECTED" else "WARN")
+            self.amazon.notify_customer(
+                rma["customer_email"],
+                rma["order_number"],
+                f"Return Update ({rma['rma_number']}): {next_status.replace('_', ' ').title()}",
+                msg,
+            )
+            return dict(conn.execute("SELECT * FROM return_requests WHERE id = ?", (return_id,)).fetchone())
 
     def simulate_random_order(
         self,
@@ -565,10 +785,7 @@ class FulfillmentOrchestrator:
                 raise ValueError(f"Order #{order_id} not found.")
             order = dict(row)
             events = [
-                {
-                    **dict(ev),
-                    "metadata": json.loads(ev["metadata_json"] or "{}"),
-                }
+                {**dict(ev), "metadata": json.loads(ev["metadata_json"] or "{}")}
                 for ev in conn.execute(
                     "SELECT * FROM order_events WHERE order_id = ? ORDER BY id ASC", (order_id,)
                 ).fetchall()

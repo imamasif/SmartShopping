@@ -4,9 +4,19 @@ A modern Python web application (**FastAPI + SQLite + Interactive Multi-Theme Da
 
 ---
 
-## Key Capabilities
+## Key Capabilities (v2.0.0)
 
-1. **🌅 Morning Sourcing & Competitor Price Comparison**
+1. **🛍️ Customer E-Commerce Storefront (`/shop` — Mantine-Inspired UI)**
+   - Complete customer-facing online shopping website powered by Python/FastAPI with Mantine-inspired cards, steppers, drawers, modals, keyboard accessibility, and **☀️ White / 🌙 Night / ⚫ Black** themes.
+   - Displays **real source product photos, multi-image galleries & product videos** configured from Admin (including an automatic OpenGraph source-page media extractor).
+   - **Categories, Featured Sections, Instant Search, Sorting, Persistent Shopping Cart (`+` / `-` steppers & free-shipping progress bar), 4-Step Payment Checkout Wizard** (with Canadian provincial tax calculation & `SMART5` promo code), **Wishlist (❤️)**, and **Price-Threshold Drop Alerts (🔔)** that notify shoppers when a watched item reaches their target price.
+   - **Admin Show / Hide Visibility Control:** Hide or show any item on `/shop` in 1 click directly from the Admin Portal.
+
+2. **↩️ Smart Return Policy Margin Engine & RMA Desk**
+   - Automatically calculates each product's customer return window by subtracting your configurable safety buffer from the original retailer's return policy (`Customer Return Window = min(Cap, Source Retailer Window − Buffer Days)` — e.g., 30-day retailer window − 8-day buffer = **22-Day Easy Customer Return**, guaranteeing 8 days to receive the item back and return it to the source store).
+   - Shoppers can initiate easy returns with instant prepaid return labels from `/shop` → *Orders & Returns*; Admin manages the full RMA workflow (`REQUESTED` → `APPROVED_LABEL_SENT` → `RECEIVED_FROM_CUSTOMER` → `RETURNED_TO_SOURCE` → `REFUNDED_CLOSED`).
+
+3. **🌅 Morning Sourcing & Competitor Price Comparison (`/`)**
    - Browse, search, and curate your daily Morning Picks across **Baby & Diapers (e.g., Pampers)**, **Groceries & Pantry**, **Household & Daily Usage**, **Tools & Home Improvement**, **Health & Beauty**, **Apparel & Clothing**, and **Electronics & Appliances**.
    - Run **Morning Price Scans** across all 7 Canadian retailers, compare landed costs (`unit price + shipping`), inspect **Min Price, Max Price, Spread ($ / %)**, and **Opportunity Score (0–100)**.
    - Add new SKUs or update any retailer quote anytime.
@@ -40,7 +50,10 @@ cd D:\GENERAL\PROJECTS\SmartShopping
 .\.venv\Scripts\python.exe run.py
 ```
 
-Open **http://127.0.0.1:8010** in your browser (Swagger API docs at **http://127.0.0.1:8010/docs**).
+Open:
+- **Customer Shopping Website:** **http://127.0.0.1:8010/shop**
+- **Admin Control Center:** **http://127.0.0.1:8010/**
+- **Swagger API Docs:** **http://127.0.0.1:8010/docs**
 
 ### Run Automated Tests
 

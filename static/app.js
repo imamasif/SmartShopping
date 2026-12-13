@@ -6,6 +6,8 @@ const state = {
   products: [],
   listings: [],
   orders: [],
+  returns: [],
+  alerts: [],
   analytics: null,
   selectedCategory: "ALL",
   searchQuery: "",
@@ -113,12 +115,14 @@ function applyTheme(theme) {
 /* ==================== DATA LOADERS ==================== */
 async function loadAll() {
   try {
-    const [meta, products, listings, orders, analytics] = await Promise.all([
+    const [meta, products, listings, orders, analytics, returns, alerts] = await Promise.all([
       api("/api/meta"),
       api("/api/products"),
       api("/api/listings"),
       api("/api/orders"),
       api("/api/analytics"),
+      api("/api/returns"),
+      api("/api/storefront/alerts"),
     ]);
     state.meta = meta;
     state.settings = meta.settings;
@@ -126,6 +130,8 @@ async function loadAll() {
     state.listings = listings;
     state.orders = orders;
     state.analytics = analytics;
+    state.returns = returns;
+    state.alerts = alerts;
 
     if (!state.selectedProductId && products.length > 0) {
       state.selectedProductId = products[0].id;
@@ -134,13 +140,14 @@ async function loadAll() {
     renderMetaAndHeader();
     renderCategories();
     renderProductCatalog();
+    populateStaticDropdowns();
     renderSelectedProduct();
     renderStoreListings();
     renderCheckoutSelect();
     renderOrdersTable();
+    renderReturnsAndAlerts();
     renderAnalytics();
     populateSettingsForm();
-    populateStaticDropdowns();
   } catch (err) {
     showToast(err.message, true);
   }
@@ -217,6 +224,11 @@ function populateStaticDropdowns() {
 
   $("newProdCategory").innerHTML = state.meta.categories
     .map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (Amz Fee ${c.referral_fee_pct}%)</option>`)
+    .join("");
+
+  const sections = state.meta.featured_sections || ["Featured Deals", "Daily Essentials"];
+  $("listingFeaturedSection").innerHTML = sections
+    .map((s) => `<option value="${esc(s)}">${esc(s)}</option>`)
     .join("");
 }
 
@@ -372,6 +384,23 @@ function renderSelectedProduct() {
   $("guardrailMaxCost").value = Number(defaultMaxCost).toFixed(2);
   $("guardrailMinMargin").value = Number(defaultMinMargin).toFixed(1);
   $("listingAutoFulfill").checked = p.listing ? Boolean(p.listing.auto_fulfill) : true;
+  $("listingShowOnWebsite").checked = p.listing ? Boolean(p.listing.show_on_website) : true;
+  if (p.listing?.featured_section) {
+    $("listingFeaturedSection").value = p.listing.featured_section;
+  }
+
+  // Return margin protection summary
+  if (p.return_policy) {
+    const rp = p.return_policy;
+    $("inspReturnMarginPill").textContent =
+      `Customer: ${rp.customer_return_window_days}d | ${rp.retailer_name}: ${rp.source_return_window_days}d | Your Buffer: ${rp.effective_buffer_days}d`;
+  }
+
+  // Media manager fields
+  $("inspMediaPreview").src = p.image_url || "";
+  $("mediaMainImage").value = p.image_url || "";
+  $("mediaGalleryUrls").value = (p.gallery_images || []).join(", ");
+  $("mediaVideoUrl").value = p.video_url || "";
 
   renderCompetitorChart(p);
   evaluateLiveDecidingPrice();
@@ -463,8 +492,13 @@ function renderStoreListings() {
             <div class="muted-xs mono">${esc(l.sku)}</div>
           </td>
           <td>
-            <strong>${esc(l.product_name)}</strong>
-            <div class="muted-xs">${esc(l.category)}</div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              ${l.image_url ? `<img src="${esc(l.image_url)}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:8px;border:1px solid var(--border);" />` : ""}
+              <div>
+                <strong>${esc(l.product_name)}</strong>
+                <div class="muted-xs">${esc(l.category)} · ${esc(l.featured_section || "Featured Deals")}</div>
+              </div>
+            </div>
           </td>
           <td class="mono"><strong>${fmtMoney(l.amazon_price)}</strong></td>
           <td>
@@ -481,10 +515,16 @@ function renderStoreListings() {
             ${l.orders_fulfilled} ord<br/>
             <span class="text-emerald">${fmtMoney(l.realized_profit)}</span>
           </td>
-          <td><span class="pill ${statusPillClass(l.status)}">${esc(l.status)}</span></td>
+          <td>
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <span class="pill ${statusPillClass(l.status)}">${esc(l.status)}</span>
+              <span class="pill ${l.show_on_website ? "pill-emerald" : "pill-warn"}">${l.show_on_website ? "👁️ Visible on Site" : "🙈 Hidden on Site"}</span>
+            </div>
+          </td>
           <td>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
               <button class="btn btn-ghost btn-xs" onclick="editListingPrice(${l.id}, ${l.amazon_price})">Edit $</button>
+              <button class="btn btn-secondary btn-xs" onclick="toggleWebsiteVisibility(${l.id}, ${!l.show_on_website})">${l.show_on_website ? "Hide on Site" : "Show on Site"}</button>
               <button class="btn btn-secondary btn-xs" onclick="toggleListingStatus(${l.id}, '${toggleStatus}')">${l.status === "ACTIVE" ? "Pause" : "Activate"}</button>
               ${l.status === "ACTIVE" ? `<button class="btn btn-emerald btn-xs" onclick="jumpToSimulate(${l.id})">Test Buy</button>` : ""}
             </div>
@@ -521,6 +561,116 @@ window.toggleListingStatus = async (listingId, nextStatus) => {
       body: JSON.stringify({ status: nextStatus }),
     });
     showToast(`Listing status updated to ${nextStatus}.`);
+    await loadAll();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+window.toggleWebsiteVisibility = async (listingId, show) => {
+  try {
+    await api(`/api/listings/${listingId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ show_on_website: show }),
+    });
+    showToast(show ? "Item is now VISIBLE on Live Website (/shop)." : "Item HIDDEN from Live Website (/shop).");
+    await loadAll();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+/* ==================== RENDER: RETURNS (RMA MARGIN) & PRICE ALERTS ==================== */
+function renderReturnsAndAlerts() {
+  if (!state.returns.length) {
+    $("returnsTableBody").innerHTML = `<tr><td colspan="7" class="empty-state">No return requests yet. Shoppers can initiate an easy return from /shop → Orders & Returns.</td></tr>`;
+  } else {
+    $("returnsTableBody").innerHTML = state.returns
+      .map((r) => {
+        const btns = [];
+        if (r.status === "REQUESTED") {
+          btns.push(`<button class="btn btn-primary btn-xs" onclick="advanceRma(${r.id}, 'approve_label')">Approve &amp; Send Label</button>`);
+          btns.push(`<button class="btn btn-danger btn-xs" onclick="advanceRma(${r.id}, 'reject')">Reject</button>`);
+        } else if (r.status === "APPROVED_LABEL_SENT") {
+          btns.push(`<button class="btn btn-secondary btn-xs" onclick="advanceRma(${r.id}, 'mark_received_from_customer')">Mark Received</button>`);
+        } else if (r.status === "RECEIVED_FROM_CUSTOMER") {
+          btns.push(`<button class="btn btn-primary btn-xs" onclick="advanceRma(${r.id}, 'mark_returned_to_source')">Return to Source Store</button>`);
+        } else if (r.status === "RETURNED_TO_SOURCE") {
+          btns.push(`<button class="btn btn-emerald btn-xs" onclick="advanceRma(${r.id}, 'issue_refund_close')">Refund &amp; Close</button>`);
+        }
+
+        return `
+          <tr>
+            <td>
+              <strong class="mono">${esc(r.rma_number)}</strong>
+              <div class="muted-xs mono">${esc(r.order_number)}</div>
+              <div class="muted-xs mono">Label: ${esc(r.return_label_code)}</div>
+            </td>
+            <td>
+              <strong>${esc(r.product_name)}</strong>
+              <div class="muted-xs">${esc(r.customer_name)} (${esc(r.customer_email)})</div>
+              <div class="muted-xs">Reason: ${esc(r.reason)}</div>
+            </td>
+            <td>
+              <div>${esc(r.supplier_retailer_name || "—")}</div>
+              <div class="muted-xs mono">${esc(r.supplier_po_id || "—")}</div>
+            </td>
+            <td class="mono muted-xs">
+              Customer: <strong>${r.customer_return_window_days}d</strong> (due ${r.customer_return_deadline.slice(0, 10)})<br/>
+              Source: <strong>${r.source_return_window_days}d</strong> (due ${r.source_return_deadline.slice(0, 10)})<br/>
+              <span class="text-emerald">Protected Buffer: ${r.buffer_days} days</span>
+            </td>
+            <td class="mono"><strong>${fmtMoney(r.refund_amount)}</strong></td>
+            <td><span class="pill ${r.status === "REFUNDED_CLOSED" ? "pill-emerald" : r.status === "REJECTED" ? "pill-rose" : "pill-warn"}">${esc(r.status)}</span></td>
+            <td><div style="display:flex;gap:5px;flex-wrap:wrap;">${btns.join("") || "<span class='muted-xs'>Complete</span>"}</div></td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  if (!state.alerts.length) {
+    $("adminAlertsTableBody").innerHTML = `<tr><td colspan="6" class="empty-state">No customer price-drop alerts yet.</td></tr>`;
+  } else {
+    $("adminAlertsTableBody").innerHTML = state.alerts
+      .map(
+        (a) => `
+        <tr>
+          <td><strong>${esc(a.product_name)}</strong><div class="muted-xs mono">${esc(a.sku)}</div></td>
+          <td>${esc(a.customer_email)}</td>
+          <td class="mono">${fmtMoney(a.current_price)}</td>
+          <td class="mono text-amber"><strong>≤ ${fmtMoney(a.target_price)}</strong></td>
+          <td><span class="pill ${a.status === "TRIGGERED" ? "pill-emerald" : "pill-warn"}">${esc(a.status)}</span></td>
+          <td>
+            ${a.status === "ACTIVE"
+              ? `<button class="btn btn-emerald btn-xs" onclick="matchAlertTarget(${a.listing_id}, ${a.target_price})">Match ${fmtMoney(a.target_price)} &amp; Notify</button>`
+              : `<span class="muted-xs">Notified at ${fmtMoney(a.triggered_price)}</span>`}
+          </td>
+        </tr>`
+      )
+      .join("");
+  }
+}
+
+window.advanceRma = async (returnId, action) => {
+  try {
+    const res = await api(`/api/returns/${returnId}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    showToast(`RMA ${res.rma_number} → ${res.status}`);
+    await loadAll();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+};
+
+window.matchAlertTarget = async (listingId, targetPrice) => {
+  try {
+    const res = await api(`/api/listings/${listingId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ amazon_price: targetPrice }),
+    });
+    showToast(`Price updated to ${fmtMoney(targetPrice)} — ${res.alerts_triggered} customer alert(s) triggered!`);
     await loadAll();
   } catch (err) {
     showToast(err.message, true);
@@ -821,6 +971,9 @@ function populateSettingsForm() {
   $("setRiskBuffer").value = s.return_risk_buffer_pct;
   $("setPayOverhead").value = s.payment_overhead_pct;
   $("setMaxDrift").value = s.max_price_drift_pct;
+  $("setReturnBuffer").value = s.return_buffer_days ?? 8;
+  $("setMaxCustomerReturn").value = s.max_customer_return_days ?? 30;
+  $("setFreeShipThresh").value = s.storefront_free_shipping_threshold ?? 50;
   $("setAutoFulfill").checked = Boolean(s.auto_fulfill_enabled);
   $("setAutoFailover").checked = Boolean(s.auto_failover_enabled);
 }
@@ -916,7 +1069,7 @@ function bindEvents() {
   // Live deciding price recalculation
   $("decidingPrice").addEventListener("input", evaluateLiveDecidingPrice);
 
-  // Publish to Amazon Store
+  // Publish to Amazon Store & Website
   $("publishListingForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!state.selectedProductId) return;
@@ -929,9 +1082,67 @@ function bindEvents() {
           max_supplier_cost: Number($("guardrailMaxCost").value),
           min_margin_pct: Number($("guardrailMinMargin").value),
           auto_fulfill: $("listingAutoFulfill").checked,
+          show_on_website: $("listingShowOnWebsite").checked,
+          featured_section: $("listingFeaturedSection").value || "Featured Deals",
         }),
       });
-      showToast(`Published ASIN ${res.asin} at ${fmtMoney(res.amazon_price)} on your Amazon Store!`);
+      const siteMsg = res.show_on_website ? "and LIVE on /shop" : "(hidden on /shop)";
+      const alertMsg = res.alerts_triggered ? ` · 🔔 ${res.alerts_triggered} price alert(s) triggered!` : "";
+      showToast(`Published ASIN ${res.asin} at ${fmtMoney(res.amazon_price)} ${siteMsg}${alertMsg}`);
+      await loadAll();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Extract Source Media from Retailer URL
+  $("btnExtractMedia").addEventListener("click", async () => {
+    const url = $("mediaExtractUrl").value.trim();
+    if (!url) {
+      showToast("Paste a product page URL first.", true);
+      return;
+    }
+    const btn = $("btnExtractMedia");
+    btn.disabled = true;
+    btn.textContent = "⏳ Extracting...";
+    try {
+      const res = await api("/api/media/extract", {
+        method: "POST",
+        body: JSON.stringify({ source_url: url }),
+      });
+      if (res.image_url) {
+        $("mediaMainImage").value = res.image_url;
+        $("inspMediaPreview").src = res.image_url;
+      }
+      if (res.gallery_images?.length) $("mediaGalleryUrls").value = res.gallery_images.join(", ");
+      if (res.video_url) $("mediaVideoUrl").value = res.video_url;
+      showToast(res.message, !res.fetched);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔍 Extract Source Media";
+    }
+  });
+
+  // Save Product Media to Website
+  $("mediaUpdateForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.selectedProductId) return;
+    try {
+      const gallery = $("mediaGalleryUrls")
+        .value.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api(`/api/products/${state.selectedProductId}/media`, {
+        method: "PUT",
+        body: JSON.stringify({
+          image_url: $("mediaMainImage").value.trim(),
+          gallery_images: gallery,
+          video_url: $("mediaVideoUrl").value.trim(),
+        }),
+      });
+      showToast("Product images & video updated on live website (/shop)!");
       await loadAll();
     } catch (err) {
       showToast(err.message, true);
@@ -1051,6 +1262,9 @@ function bindEvents() {
           return_risk_buffer_pct: Number($("setRiskBuffer").value),
           payment_overhead_pct: Number($("setPayOverhead").value),
           max_price_drift_pct: Number($("setMaxDrift").value),
+          return_buffer_days: Number($("setReturnBuffer").value),
+          max_customer_return_days: Number($("setMaxCustomerReturn").value),
+          storefront_free_shipping_threshold: Number($("setFreeShipThresh").value),
           auto_fulfill_enabled: $("setAutoFulfill").checked,
           auto_failover_enabled: $("setAutoFailover").checked,
         }),
